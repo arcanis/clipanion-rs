@@ -403,8 +403,19 @@ pub fn command_macro(args: TokenStream, mut input: DeriveInput) -> Result<TokenS
             let none_expr: Expr
                 = syn::parse_str("None").unwrap();
 
+            let explicit_default_value
+                = option_bag.attributes.take("default");
+
+            // Options of type `Option<T>` start from their default when
+            // they have one, so that `--no-<option>` (which sets them back
+            // to `None`) isn't the same as not passing the option at all.
+            let initial_option_value = match (is_option_type, &explicit_default_value) {
+                (true, Some(expr)) => Some(expr.clone()),
+                _ => None,
+            };
+
             let default_value
-                = option_bag.attributes.take("default")
+                = explicit_default_value
                     .or_else(|| if is_option_type {Some(none_expr.clone())} else {None});
 
             let default_value_lit = match &default_value {
@@ -453,9 +464,15 @@ pub fn command_macro(args: TokenStream, mut input: DeriveInput) -> Result<TokenS
                     pub #field_ident: #partial_struct_member_type,
                 });
 
-                partial_struct_default_initializers.push(quote! {
-                    #field_ident: std::default::Default::default(),
-                });
+                match &initial_option_value {
+                    Some(expr) => partial_struct_default_initializers.push(quote! {
+                        #field_ident: #expr,
+                    }),
+
+                    None => partial_struct_default_initializers.push(quote! {
+                        #field_ident: std::default::Default::default(),
+                    }),
+                }
 
                 let option_partial = match is_option_type {
                     true => quote! {Some(partial.#field_ident)},
